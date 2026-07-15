@@ -1,0 +1,146 @@
+openapi: 3.0.3
+info:
+  title: GitHub Scoring Service
+  description: >
+    Searches public GitHub repositories via the GitHub REST Search API and
+    ranks them by a locally computed popularity score.
+  version: 0.1.0
+
+paths:
+  /api/repositories/search:
+    get:
+      summary: Search and rank public GitHub repositories
+      description: >
+        Performs exactly one call to the GitHub Search API per request.
+        The score is calculated over the bounded candidate set GitHub returns
+        (up to `limit` items, chosen by GitHub's own sort=stars ranking) and
+        is not a globally exhaustive ranking of every matching repository.
+      operationId: searchRepositories
+      parameters:
+        - name: query
+          in: query
+          required: true
+          description: Free-text search term. Must not be blank.
+          schema:
+            type: string
+            minLength: 1
+          example: spring
+        - name: language
+          in: query
+          required: false
+          description: Filters by GitHub's language: qualifier. Must not be blank if provided.
+          schema:
+            type: string
+          example: java
+        - name: createdAfter
+          in: query
+          required: false
+          description: Earliest creation date (ISO 8601). Maps to GitHub's created:>=DATE qualifier.
+          schema:
+            type: string
+            format: date
+          example: "2024-01-01"
+        - name: limit
+          in: query
+          required: false
+          description: Number of repositories to fetch and score. Maps to GitHub's per_page.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 30
+      responses:
+        "200":
+          description: Ranked repositories.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RepositorySearchResponse"
+        "400":
+          description: Invalid request parameters, or GitHub rejected the constructed search query.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "429":
+          description: GitHub API rate limit exceeded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "502":
+          description: GitHub API call failed unexpectedly.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+components:
+  schemas:
+    RepositorySearchResponse:
+      type: object
+      required: [repositories, returnedCount, githubTotalCount]
+      properties:
+        repositories:
+          type: array
+          items:
+            $ref: "#/components/schemas/ScoredRepository"
+        returnedCount:
+          type: integer
+          description: Number of repositories returned in this response.
+        githubTotalCount:
+          type: integer
+          format: int64
+          description: Total number of repositories GitHub reports as matching the query (may exceed returnedCount).
+
+    ScoredRepository:
+      type: object
+      required: [name, fullName, url, stars, forks, createdAt, pushedAt, archived, score]
+      properties:
+        name:
+          type: string
+          example: spring-boot
+        fullName:
+          type: string
+          example: spring-projects/spring-boot
+        url:
+          type: string
+          format: uri
+          example: https://github.com/spring-projects/spring-boot
+        description:
+          type: string
+          nullable: true
+        language:
+          type: string
+          nullable: true
+          example: Java
+        stars:
+          type: integer
+          example: 75000
+        forks:
+          type: integer
+          example: 41000
+        createdAt:
+          type: string
+          format: date-time
+        pushedAt:
+          type: string
+          format: date-time
+        archived:
+          type: boolean
+        score:
+          type: number
+          format: double
+          description: Popularity score, rounded to 2 decimal places.
+          example: 18.42
+
+    ApiError:
+      type: object
+      required: [status, message]
+      properties:
+        status:
+          type: integer
+          example: 400
+        message:
+          type: string
+          example: query must not be blank
