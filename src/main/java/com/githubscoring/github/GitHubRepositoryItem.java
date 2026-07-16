@@ -7,6 +7,7 @@ import java.time.Instant;
 
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record GitHubRepositoryItem(
+        String name,
         @JsonProperty("full_name") String fullName,
         @JsonProperty("html_url") String htmlUrl,
         String description,

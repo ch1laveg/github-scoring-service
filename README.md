@@ -132,11 +132,46 @@ avoid pulling in `spring-boot-starter-validation` for a handful of simple checks
 - **Scoring weights are hardcoded constants**, not a pluggable strategy - the formula is simple
   enough that a strategy abstraction would be premature.
 
+## Known limitations
+
+- **No connect/read timeout on the outbound GitHub call.** `GitHubClientConfig` builds the
+  `RestClient` directly rather than through Spring Boot's auto-configured `RestClient.Builder`, so
+  a slow or hanging GitHub response can block a request thread longer than acceptable. Fix: inject
+  the Boot-provided builder or set explicit timeouts on its request factory.
+- **Transport-level failures aren't translated into `GitHubClientException`.** `GitHubClient` only
+  maps HTTP error *status codes* via `onStatus(...)`. A connection failure, DNS failure, or timeout
+  never produces an HTTP response, so it bypasses those handlers entirely and (with no catch-all
+  handler in `ApiExceptionHandler`) falls through to Spring Boot's default error body instead of the
+  documented `ApiError` shape. Fix: wrap the call in a try/catch for `RestClientException` and map
+  it to `UPSTREAM_ERROR`, and add a generic `@ExceptionHandler(Exception.class)` as defense in depth.
+- **No logging, caching, or health/metrics endpoint.** Acceptable for this exercise's scope, but the
+  first things a real deployment would need: structured logging around GitHub failures, a short-TTL
+  cache keyed by the normalized query (GitHub's Search API rate limit - 10-30 requests/min - is the
+  actual throughput ceiling of this service today), and a health/readiness endpoint.
+
+## Deployment
+
+Packaged as a single executable Spring Boot jar (`./mvnw package`, then `java -jar target/*.jar`) -
+runs on any host with JDK 25. No Dockerfile or orchestration manifests are included, since none
+were requested.
+
+- **Horizontal scaling doesn't scale real throughput.** The service itself is stateless and scales
+  out trivially, but GitHub's Search API rate limit (10-30 requests/min) is enforced per
+  token/IP, not per instance - running N instances behind a load balancer still shares one ceiling
+  unless each instance is configured with a distinct `GITHUB_TOKEN`.
+- **Configuration is environment-variable only** (`GITHUB_TOKEN`, `github.api.base-url`) - no
+  Spring profiles, no secrets-manager integration. Fine for a single deployment target; a real
+  multi-environment rollout would want `application-{profile}.yml` plus a proper secret store
+  instead of a raw env var.
+- **No graceful shutdown or readiness probe configured.** Combined with the missing health
+  endpoint (see Known limitations), a rolling deployment behind an orchestrator like Kubernetes has
+  no readiness signal to gate traffic on and won't drain in-flight requests before terminating.
+
 ## Testing
 
 ```
 ./mvnw test
-```
+```[main](src/main)
 
 - `PopularityScorerTest` - pure unit tests, fixed `Clock` for deterministic freshness.
 - `GitHubClientTest` / `GitHubClientConfigTest` - unit tests against a mocked HTTP layer
