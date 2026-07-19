@@ -1,4 +1,4 @@
-package com.githubscoring.application;
+package com.githubscoring.service;
 
 import com.githubscoring.api.RepositorySearchResponse;
 import com.githubscoring.api.ScoredRepository;
@@ -89,7 +89,7 @@ class RepositorySearchServiceTest {
 
         RepositorySearchResponse response = service.search("query", null, null, 30);
 
-        assertThat(response.repositories().get(0).score()).isEqualTo(3.14);
+        assertThat(response.repositories().getFirst().score()).isEqualTo(3.14);
     }
 
     @Test

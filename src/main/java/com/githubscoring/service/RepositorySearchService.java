@@ -1,4 +1,4 @@
-package com.githubscoring.application;
+package com.githubscoring.service;
 
 import com.githubscoring.api.RepositorySearchResponse;
 import com.githubscoring.api.ScoredRepository;

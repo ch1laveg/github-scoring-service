@@ -25,11 +25,20 @@ public class PopularityScorer {
         double engagement = STAR_WEIGHT * Math.log(repository.stars() + 1)
                 + FORK_WEIGHT * Math.log(repository.forks() + 1);
 
-        long daysSinceLastPush = Math.max(0, Duration.between(repository.pushedAt(), Instant.now(clock)).toDays());
-        double freshness = FRESHNESS_HALF_LIFE_DAYS / (FRESHNESS_HALF_LIFE_DAYS + daysSinceLastPush);
+        double freshness = freshness(repository.pushedAt());
 
         double archivedFactor = repository.archived() ? ARCHIVED_PENALTY : 1.0;
 
         return engagement * freshness * archivedFactor;
+    }
+
+    // pushedAt is null for repositories with no commits (e.g. freshly created, empty repos)
+    // treat those as having no freshness signal rather than throwing
+    private double freshness(Instant pushedAt) {
+        if (pushedAt == null) {
+            return 0.0;
+        }
+        long daysSinceLastPush = Math.max(0, Duration.between(pushedAt, Instant.now(clock)).toDays());
+        return FRESHNESS_HALF_LIFE_DAYS / (FRESHNESS_HALF_LIFE_DAYS + daysSinceLastPush);
     }
 }

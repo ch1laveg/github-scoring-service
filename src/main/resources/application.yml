@@ -5,3 +5,5 @@ spring:
 github:
   api:
     base-url: https://api.github.com
+  connect-timeout: 2s
+  read-timeout: 5s

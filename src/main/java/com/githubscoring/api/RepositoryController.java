@@ -1,6 +1,6 @@
 package com.githubscoring.api;
 
-import com.githubscoring.application.RepositorySearchService;
+import com.githubscoring.service.RepositorySearchService;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;

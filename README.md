@@ -22,6 +22,12 @@ export GITHUB_TOKEN=ghp_xxx
 Unauthenticated requests share GitHub's public rate limit for the Search API (10 requests/min).
 Setting `GITHUB_TOKEN` raises that to 30 requests/min. The service works without it.
 
+### Outbound request timeouts
+
+The outbound call to GitHub uses a 2s connect / 5s read timeout by default, so a slow or hanging
+GitHub response can't block a request thread indefinitely. Configurable via `github.connect-timeout`
+/ `github.read-timeout` (Spring `Duration` syntax, e.g. `2s`, `500ms`).
+
 ## API
 
 ```
@@ -71,6 +77,12 @@ Errors are returned as `{ "status": <int>, "message": "<text>" }`:
 | 429 | GitHub API rate limit exceeded |
 | 502 | GitHub API call failed unexpectedly |
 
+GitHub reports rate limiting as `429`, but also as `403` (both primary and secondary limits) -
+and `403` can also mean an unrelated "forbidden". A `403` is only mapped to 429 here if the
+`X-RateLimit-Remaining: 0` response header is present; otherwise it's treated as a 502. A missing
+or malformed response body (unexpected empty payload, absent `items`) is also mapped to a 502
+rather than failing with a null-pointer exception.
+
 **The response is not a globally exhaustive ranking.** Exactly one GitHub Search API call is
 made per request (`sort=stars&order=desc&page=1&per_page=<limit>`); the score is computed only
 over that bounded candidate set, not over every repository matching the query.
@@ -92,7 +104,8 @@ score = engagement * freshness * archived
 - **Freshness uses `pushed_at`**, not `updated_at` - `pushed_at` reflects actual code activity,
   while `updated_at` also changes on metadata edits (stars, issues, etc.). It decays smoothly
   (90-day half-life) rather than a hard stale/not-stale cutoff, and future timestamps (clock skew
-  or bad data) are clamped to 0 days instead of inflating the score above 1.0.
+  or bad data) are clamped to 0 days instead of inflating the score above 1.0. Repositories with no
+  commits (`pushed_at: null`, e.g. brand-new empty repos) get freshness `0` rather than an NPE.
 - **Archived repositories** stay visible but are penalized 50%, not excluded - they can still be
   historically relevant.
 - No repository-age term - removed after review; age didn't add signal beyond what
@@ -104,10 +117,11 @@ score = engagement * freshness * archived
 
 ```
 com.githubscoring
-├── GithubScoringServiceApplication.java   entry point, Clock bean
+├── GithubScoringServiceApplication.java   entry point
 ├── api            RepositoryController, ApiExceptionHandler, request/response DTOs
-├── application     RepositorySearchService - orchestrates scoring, sorting, response assembly
-├── github          GitHubClient, GitHubClientConfig, raw GitHub DTOs
+├── config          ClockConfig, GitHubClientConfig - bean wiring
+├── service         RepositorySearchService - orchestrates scoring, sorting, response assembly
+├── github          GitHubClient, raw GitHub DTOs
 └── scoring         PopularityScorer - pure function, Clock-injected for testability
 ```
 
@@ -134,16 +148,11 @@ avoid pulling in `spring-boot-starter-validation` for a handful of simple checks
 
 ## Known limitations
 
-- **No connect/read timeout on the outbound GitHub call.** `GitHubClientConfig` builds the
-  `RestClient` directly rather than through Spring Boot's auto-configured `RestClient.Builder`, so
-  a slow or hanging GitHub response can block a request thread longer than acceptable. Fix: inject
-  the Boot-provided builder or set explicit timeouts on its request factory.
-- **Transport-level failures aren't translated into `GitHubClientException`.** `GitHubClient` only
-  maps HTTP error *status codes* via `onStatus(...)`. A connection failure, DNS failure, or timeout
-  never produces an HTTP response, so it bypasses those handlers entirely and (with no catch-all
-  handler in `ApiExceptionHandler`) falls through to Spring Boot's default error body instead of the
-  documented `ApiError` shape. Fix: wrap the call in a try/catch for `RestClientException` and map
-  it to `UPSTREAM_ERROR`, and add a generic `@ExceptionHandler(Exception.class)` as defense in depth.
+- **Transport-level failures still surface as Spring Boot's default error body, not `ApiError`.**
+  `GitHubClient` maps HTTP error *status codes* via `onStatus(...)` and now applies a connect/read
+  timeout, but a connection failure or DNS failure raises `RestClientException` before any HTTP
+  response exists, bypassing those handlers. There's no catch-all `@ExceptionHandler(Exception.class)`
+  in `ApiExceptionHandler` yet to translate that into the documented shape.
 - **No logging, caching, or health/metrics endpoint.** Acceptable for this exercise's scope, but the
   first things a real deployment would need: structured logging around GitHub failures, a short-TTL
   cache keyed by the normalized query (GitHub's Search API rate limit - 10-30 requests/min - is the
@@ -161,7 +170,7 @@ were requested.
   unless each instance is configured with a distinct `GITHUB_TOKEN`.
 - **Configuration is environment-variable only** (`GITHUB_TOKEN`, `github.api.base-url`) - no
   Spring profiles, no secrets-manager integration. Fine for a single deployment target; a real
-  multi-environment rollout would want `application-{profile}.yml` plus a proper secret store
+  multienvironment rollout would want `application-{profile}.yml` plus a proper secret store
   instead of a raw env var.
 - **No graceful shutdown or readiness probe configured.** Combined with the missing health
   endpoint (see Known limitations), a rolling deployment behind an orchestrator like Kubernetes has
@@ -171,7 +180,7 @@ were requested.
 
 ```
 ./mvnw test
-```[main](src/main)
+```
 
 - `PopularityScorerTest` - pure unit tests, fixed `Clock` for deterministic freshness.
 - `GitHubClientTest` / `GitHubClientConfigTest` - unit tests against a mocked HTTP layer

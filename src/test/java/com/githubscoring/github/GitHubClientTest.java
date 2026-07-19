@@ -2,8 +2,7 @@ package com.githubscoring.github;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
@@ -122,7 +121,7 @@ class GitHubClientTest {
 
         assertThat(response.totalCount()).isEqualTo(1);
         assertThat(response.items()).hasSize(1);
-        GitHubRepositoryItem item = response.items().get(0);
+        GitHubRepositoryItem item = response.items().getFirst();
         assertThat(item.name()).isEqualTo("spring-boot");
         assertThat(item.fullName()).isEqualTo("spring-projects/spring-boot");
         assertThat(item.htmlUrl()).isEqualTo("https://github.com/spring-projects/spring-boot");
@@ -144,11 +143,10 @@ class GitHubClientTest {
                 .isEqualTo(GitHubClientException.Reason.BAD_QUERY);
     }
 
-    @ParameterizedTest
-    @ValueSource(ints = {403, 429})
-    void mapsRateLimitStatusToRateLimitedException(int status) {
+    @Test
+    void maps429ToRateLimitedException() {
         server.expect(request -> {
-        }).andRespond(withStatus(HttpStatus.valueOf(status)));
+        }).andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
 
         assertThatThrownBy(() -> client.search("spring", null, null, 30))
                 .isInstanceOf(GitHubClientException.class)
@@ -157,9 +155,55 @@ class GitHubClientTest {
     }
 
     @Test
+    void maps403WithRateLimitRemainingHeaderZeroToRateLimitedException() {
+        HttpHeaders headers = new HttpHeaders();
+        headers.add("X-RateLimit-Remaining", "0");
+        server.expect(request -> {
+        }).andRespond(withStatus(HttpStatus.FORBIDDEN).headers(headers));
+
+        assertThatThrownBy(() -> client.search("spring", null, null, 30))
+                .isInstanceOf(GitHubClientException.class)
+                .extracting(ex -> ((GitHubClientException) ex).reason())
+                .isEqualTo(GitHubClientException.Reason.RATE_LIMITED);
+    }
+
+    @Test
+    void maps403WithoutRateLimitHeaderToUpstreamErrorException() {
+        server.expect(request -> {
+        }).andRespond(withStatus(HttpStatus.FORBIDDEN));
+
+        assertThatThrownBy(() -> client.search("spring", null, null, 30))
+                .isInstanceOf(GitHubClientException.class)
+                .extracting(ex -> ((GitHubClientException) ex).reason())
+                .isEqualTo(GitHubClientException.Reason.UPSTREAM_ERROR);
+    }
+
+    @Test
     void mapsServerErrorStatusToUpstreamErrorException() {
         server.expect(request -> {
         }).andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
+
+        assertThatThrownBy(() -> client.search("spring", null, null, 30))
+                .isInstanceOf(GitHubClientException.class)
+                .extracting(ex -> ((GitHubClientException) ex).reason())
+                .isEqualTo(GitHubClientException.Reason.UPSTREAM_ERROR);
+    }
+
+    @Test
+    void nullResponseBodyThrowsUpstreamErrorException() {
+        server.expect(request -> {
+        }).andRespond(withSuccess("null", MediaType.APPLICATION_JSON));
+
+        assertThatThrownBy(() -> client.search("spring", null, null, 30))
+                .isInstanceOf(GitHubClientException.class)
+                .extracting(ex -> ((GitHubClientException) ex).reason())
+                .isEqualTo(GitHubClientException.Reason.UPSTREAM_ERROR);
+    }
+
+    @Test
+    void missingItemsFieldThrowsUpstreamErrorException() {
+        server.expect(request -> {
+        }).andRespond(withSuccess("{\"total_count\":0}", MediaType.APPLICATION_JSON));
 
         assertThatThrownBy(() -> client.search("spring", null, null, 30))
                 .isInstanceOf(GitHubClientException.class)

@@ -28,7 +28,7 @@ paths:
         - name: language
           in: query
           required: false
-          description: Filters by GitHub's language: qualifier. Must not be blank if provided.
+          description: "Filters by GitHub's language: qualifier. Must not be blank if provided."
           schema:
             type: string
           example: java
@@ -126,6 +126,8 @@ components:
         pushedAt:
           type: string
           format: date-time
+          nullable: true
+          description: Null for repositories with no commits (e.g. brand-new empty repos).
         archived:
           type: boolean
         score:

@@ -66,6 +66,13 @@ class PopularityScorerTest {
     }
 
     @Test
+    void nullPushedAtProducesZeroScore() {
+        GitHubRepositoryItem neverPushed = repo(100, 50, null, false);
+
+        assertThat(scorer.score(neverPushed)).isEqualTo(0.0);
+    }
+
+    @Test
     void scoreIsDeterministicForSameInputsAndClock() {
         GitHubRepositoryItem repo = repo(500, 200, NOW.minus(Duration.ofDays(30)), false);
 
